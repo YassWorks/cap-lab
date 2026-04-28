@@ -1,0 +1,67 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq
+    healthcheck:
+      test: rabbitmq-diagnostics check_port_connectivity
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "15672:15672"
+
+  replica-1:
+    build: .
+    entrypoint: ["java", "-cp", "/app/app.jar", "tn.insat.sysrep.tp3.Replica"]
+    command: ["1"]
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./data/replica1:/data/replica1
+
+  replica-2:
+    build: .
+    entrypoint: ["java", "-cp", "/app/app.jar", "tn.insat.sysrep.tp3.Replica"]
+    command: ["2"]
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./data/replica2:/data/replica2
+
+  replica-3:
+    build: .
+    entrypoint: ["java", "-cp", "/app/app.jar", "tn.insat.sysrep.tp3.Replica"]
+    command: ["3"]
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./data/replica3:/data/replica3
+
+  client-writer:
+    build: .
+    profiles: ["tools"]
+    entrypoint: ["java", "-cp", "/app/app.jar", "tn.insat.sysrep.tp3.ClientWriter"]
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  client-reader:
+    build: .
+    profiles: ["tools"]
+    entrypoint: ["java", "-cp", "/app/app.jar", "tn.insat.sysrep.tp3.ClientReader"]
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
