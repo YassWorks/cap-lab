@@ -25,10 +25,14 @@ public class ClientReaderV2 {
         try (Connection connection = RabbitMqSupport.newConnection(); Channel channel = connection.createChannel()) {
             RabbitMqSupport.declareTopology(channel);
 
+            // This temporary queue receives the full-file responses from all replicas.
+            // It is exclusive to this client run and is deleted automatically by RabbitMQ.
             String replyQueue = RabbitMqSupport.declareReplyQueue(channel);
             String correlationId = RabbitMqSupport.newCorrelationId();
             AMQP.BasicProperties props = RabbitMqSupport.requestProperties(replyQueue, correlationId);
 
+            // READ_ALL is broadcast to every live replica. Each replica answers with
+            // several LINE messages followed by one END message that carries its id.
             RabbitMqSupport.publishUtf8(channel, MessagingConfig.READ_EXCHANGE, "", props, Protocol.READ_ALL);
             System.out.println("Sent: " + Protocol.READ_ALL + " (majority voting mode)");
 
@@ -45,12 +49,15 @@ public class ClientReaderV2 {
         long deadline = System.currentTimeMillis() + MessagingConfig.TIMEOUT_MILLIS;
 
         while (completedReplicas.size() < MessagingConfig.REPLICA_COUNT && System.currentTimeMillis() < deadline) {
+            // Replies from different replicas can arrive interleaved. Because every
+            // LINE contains the replica id, we can group each line under its source.
             GetResponse response = channel.basicGet(replyQueue, true);
             if (response == null) {
                 Thread.sleep(100);
                 continue;
             }
 
+            // Keep only messages produced for the current READ_ALL request.
             if (!correlationId.equals(response.getProps().getCorrelationId())) {
                 continue;
             }
@@ -58,6 +65,8 @@ public class ClientReaderV2 {
             String message = new String(response.getBody(), StandardCharsets.UTF_8);
             Integer endedReplica = Protocol.parseEndReplicaId(message);
             if (endedReplica != null) {
+                // END means this replica has finished sending its complete file.
+                // If a replica is down, its END never arrives and the timeout stops the wait.
                 completedReplicas.add(endedReplica);
                 linesByReplica.putIfAbsent(endedReplica, new ArrayList<>());
             } else if (message.startsWith(Protocol.LINE + "|")) {
@@ -82,6 +91,9 @@ public class ClientReaderV2 {
 
     private static void printMajorityFile(Map<Integer, List<String>> linesByReplica) {
         Map<String, Integer> votesByLine = countVotesByLine(linesByReplica);
+
+        // A line is considered valid if it appears in at least 2 replicas out of 3.
+        // Sorting by the numeric prefix keeps the reconstructed file readable.
         List<String> consensusLines = votesByLine.entrySet().stream()
                 .filter(entry -> entry.getValue() >= MessagingConfig.MAJORITY_THRESHOLD)
                 .map(Map.Entry::getKey)
@@ -104,6 +116,8 @@ public class ClientReaderV2 {
         Map<String, Integer> votesByLine = new HashMap<>();
         for (List<String> replicaLines : linesByReplica.values()) {
             // A duplicated line inside the same file counts once for majority voting.
+            // Majority is about how many replicas contain the line, not how many times
+            // the same replica repeated it.
             for (String line : new HashSet<>(replicaLines)) {
                 votesByLine.merge(line, 1, Integer::sum);
             }
@@ -112,6 +126,8 @@ public class ClientReaderV2 {
     }
 
     private static int lineNumberOrMax(String line) {
+        // TP lines start with their line number. If a malformed line appears,
+        // put it at the end instead of crashing the reader.
         String[] parts = line.trim().split("\\s+", 2);
         try {
             return Integer.parseInt(parts[0]);
