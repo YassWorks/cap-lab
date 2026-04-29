@@ -8,6 +8,7 @@ services:
       timeout: 5s
       retries: 10
     ports:
+      - "5672:5672"
       - "15672:15672"
 
   replica-1:
@@ -16,6 +17,7 @@ services:
     command: ["1"]
     environment:
       - RABBITMQ_HOST=rabbitmq
+      - DATA_ROOT=/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -28,6 +30,7 @@ services:
     command: ["2"]
     environment:
       - RABBITMQ_HOST=rabbitmq
+      - DATA_ROOT=/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -40,6 +43,7 @@ services:
     command: ["3"]
     environment:
       - RABBITMQ_HOST=rabbitmq
+      - DATA_ROOT=/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -60,6 +64,16 @@ services:
     build: .
     profiles: ["tools"]
     entrypoint: ["java", "-cp", "/app/app.jar", "tn.insat.sysrep.tp3.ClientReader"]
+    environment:
+      - RABBITMQ_HOST=rabbitmq
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  client-reader-v2:
+    build: .
+    profiles: ["tools"]
+    entrypoint: ["java", "-cp", "/app/app.jar", "tn.insat.sysrep.tp3.ClientReaderV2"]
     environment:
       - RABBITMQ_HOST=rabbitmq
     depends_on:
